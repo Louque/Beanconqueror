@@ -15,6 +15,7 @@ import { DiFluidR2Refractometer } from './difluidR2Refractometer';
 import { DiyPythonCoffeeScale } from './diyPythonCoffeeScale';
 import { DiyRustCoffeeScale } from './diyRustCoffeeScale';
 import { EmberThermometer } from './emberThermometer';
+import { Esp32Thermocouple } from './esp32Thermocouple';
 import { EspressiScale } from './espressiScale';
 import { ETITemperature } from './etiTemperature';
 import { EurekaPrecisaScale } from './eurekaPrecisaScale';
@@ -166,6 +167,8 @@ export function makeTemperatureDevice(
       return new InkbirdIbbqThermometer(data);
     case TemperatureType.INKBIRD_TNT11B:
       return new InkbirdTnt11BThermometer(data);
+    case TemperatureType.ESP32_THERMOCOUPLE:
+      return new Esp32Thermocouple(data);
     default:
       return null;
   }

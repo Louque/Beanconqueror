@@ -46,6 +46,7 @@ import { DifluidMicrobalanceTi } from '../../classes/devices/difluidMicrobalance
 import { DiyPythonCoffeeScale } from '../../classes/devices/diyPythonCoffeeScale';
 import { DiyRustCoffeeScale } from '../../classes/devices/diyRustCoffeeScale';
 import { EmberThermometer } from '../../classes/devices/emberThermometer';
+import { Esp32Thermocouple } from '../../classes/devices/esp32Thermocouple';
 import { EspressiScale } from '../../classes/devices/espressiScale';
 import { EurekaPrecisaScale } from '../../classes/devices/eurekaPrecisaScale';
 import { FelicitaScale } from '../../classes/devices/felicitaScale';
@@ -536,7 +537,8 @@ export class CoffeeBluetoothDevicesService {
             InkbirdInt11PBThermometer.test(scanDevice) ||
             InkbirdIht2pbThermometer.test(scanDevice) ||
             InkbirdIbbqThermometer.test(scanDevice) ||
-            InkbirdTnt11BThermometer.test(scanDevice)
+            InkbirdTnt11BThermometer.test(scanDevice) ||
+            Esp32Thermocouple.test(scanDevice)
           ) {
             // We found all needed devices.
             promiseResolved = true;
@@ -931,6 +933,12 @@ export class CoffeeBluetoothDevicesService {
       return {
         id: deviceTemperature.id,
         type: TemperatureType.INKBIRD_TNT11B,
+      };
+    } else if (Esp32Thermocouple.test(deviceTemperature)) {
+      this.logger.log('BleManager - We found an ESP32 Thermocouple device ');
+      return {
+        id: deviceTemperature.id,
+        type: TemperatureType.ESP32_THERMOCOUPLE,
       };
     }
 
