@@ -380,6 +380,8 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
         this.initializeFlowChart();
       }
 
+      this.autoStartScaleListeningIfEnabled();
+
       this.bluetoothSubscription = this.bleManager
         .attachOnEvent()
         .subscribe((_type) => {
@@ -388,12 +390,15 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
 
           if (_type === CoffeeBluetoothServiceEvent.CONNECTED_SCALE) {
             connectTriggered = true;
-            this.__connectSmartScale(false);
+            void this.__connectSmartScale(false).then(() => {
+              this.autoStartScaleListeningIfEnabled();
+            });
           } else if (_type === CoffeeBluetoothServiceEvent.DISCONNECTED_SCALE) {
             this.deattachToWeightChange();
             this.deattachToFlowChange();
             this.deattachToTextToSpeedChange();
             this.deattachToScaleEvents();
+            this.deattachToScaleListening();
             disconnectTriggered = true;
           } else if (_type === CoffeeBluetoothServiceEvent.CONNECTED_PRESSURE) {
             connectTriggered = true;
@@ -1741,6 +1746,17 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
       }
       if (temperatureDevice) {
         this.deattachToTemperatureChange();
+        const temps = this.flow_profile_raw?.temperatureFlow
+          ?.map((t) => t.actual_temperature)
+          .filter((t) => Number.isFinite(t));
+        if (temps && temps.length > 0) {
+          const avgTemp = temps.reduce((sum, t) => sum + t, 0) / temps.length;
+          this.data.brew_temperature = this.uiHelper.toFixedIfNecessary(
+            avgTemp,
+            1,
+          );
+          this.checkChanges();
+        }
       }
       this.updateChart(true);
     }
@@ -2680,6 +2696,21 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
       return calculatedFlow / foundEntries;
     }
     return 0;
+  }
+
+  private autoStartScaleListeningIfEnabled() {
+    if (
+      this.isEdit === false &&
+      this.isDetail === false &&
+      this.smartScaleConnected() &&
+      this.settings.bluetooth_scale_listening_threshold_active === true &&
+      this.brewComponent?.timer &&
+      !this.brewComponent.timer.timer.hasStarted &&
+      !this.brewComponent.timer.isTimerRunning() &&
+      !this.scaleListeningSubscription
+    ) {
+      this.brewComponent.timer.startListening();
+    }
   }
 
   public async startListeningToScaleChange($event) {

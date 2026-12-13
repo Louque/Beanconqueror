@@ -88,7 +88,7 @@ export class AiImportPhotoGalleryComponent {
   private readonly translate = inject(TranslateService);
 
   public photoPaths: string[] = [];
-  public attachPhotos = false;
+  public attachPhotos = true;
   public readonly maxPhotos: number = 4;
 
   @ViewChild('photoSlides', { static: false })

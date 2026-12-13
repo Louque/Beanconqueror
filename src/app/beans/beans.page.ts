@@ -613,10 +613,23 @@ export class BeansPage implements OnDestroy {
         const modal = await this.modalController.create({
           component: BeansAddComponent,
           id: BeansAddComponent.COMPONENT_ID,
-          componentProps: { bean_template: bean },
+          componentProps: {
+            bean_template: bean,
+            reuse_attachments: !!bean.attachments?.length,
+          },
         });
         await modal.present();
-        await modal.onWillDismiss();
+        const { role: addRole } = await modal.onWillDismiss();
+
+        if (addRole !== 'saved' && bean.attachments?.length) {
+          for (const path of bean.attachments) {
+            try {
+              await this.uiFileHelper.deleteInternalFile(path);
+            } catch (e) {
+              // Ignore cleanup errors
+            }
+          }
+        }
       }
     } catch (error: any) {
       const errorMessage =
@@ -669,10 +682,23 @@ export class BeansPage implements OnDestroy {
         const modal = await this.modalController.create({
           component: BeansAddComponent,
           id: BeansAddComponent.COMPONENT_ID,
-          componentProps: { bean_template: bean },
+          componentProps: {
+            bean_template: bean,
+            reuse_attachments: !!bean.attachments?.length,
+          },
         });
         await modal.present();
-        await modal.onWillDismiss();
+        const { role: addRole } = await modal.onWillDismiss();
+
+        if (addRole !== 'saved' && bean.attachments?.length) {
+          for (const path of bean.attachments) {
+            try {
+              await this.uiFileHelper.deleteInternalFile(path);
+            } catch (e) {
+              // Ignore cleanup errors
+            }
+          }
+        }
       }
     } catch (error: any) {
       const errorMessage =

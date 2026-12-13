@@ -70,6 +70,15 @@ export class CloudAIBeanImportService {
         captureResult.ocrResult,
       ]);
 
+      if (captureResult.base64Image) {
+        const savedPath = await this.cameraOcr.saveCapturedPhoto(
+          captureResult.base64Image,
+        );
+        if (savedPath) {
+          bean.attachments = [savedPath];
+        }
+      }
+
       await this.uiAlert.hideLoadingSpinner();
 
       return bean;

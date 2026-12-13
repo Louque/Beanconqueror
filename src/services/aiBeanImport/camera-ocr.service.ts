@@ -31,6 +31,7 @@ export interface MultiPassOcrResult {
 export interface SinglePhotoCaptureResult {
   ocrResult: MultiPassOcrResult;
   rawText: string;
+  base64Image?: string;
 }
 
 export interface MultiPhotoOcrResult {
@@ -104,7 +105,28 @@ export class CameraOcrService {
 
     this.uiLog.log('CameraOcr: OCR extracted text: ' + rawText);
 
-    return { ocrResult, rawText };
+    return { ocrResult, rawText, base64Image: imageData.base64String };
+  }
+
+  /**
+   * Save a captured base64 JPEG photo to internal storage for attachment.
+   */
+  async saveCapturedPhoto(base64: string): Promise<string | null> {
+    try {
+      const fileName = await this.uiFileHelper.generateInternalPath(
+        'photo',
+        '.jpg',
+      );
+      const fileUri = await this.uiFileHelper.writeInternalFileFromBase64(
+        base64,
+        fileName,
+      );
+      return fileUri.path ?? null;
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.uiLog.error(`CameraOcr: Failed to save captured photo: ${msg}`);
+      return null;
+    }
   }
 
   /**

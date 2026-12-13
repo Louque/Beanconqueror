@@ -148,10 +148,11 @@ export class UIStorage {
       exportObj[_key] = _value;
     });
 
-    // #520 - Remove username and password before export.
+    // #520 - Remove username, password, and API keys before export.
     if (exportObj && 'SETTINGS' in exportObj) {
       exportObj['SETTINGS'][0].visualizer_username = '';
       exportObj['SETTINGS'][0].visualizer_password = '';
+      exportObj['SETTINGS'][0].cloud_ai_api_key = '';
     }
 
     return exportObj;
