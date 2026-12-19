@@ -223,6 +223,7 @@ export class BrewBrewingComponent implements OnInit, AfterViewInit {
 
   @Input('baristamode') public baristamode: boolean = false;
   @Output() public lastShotInformation = new EventEmitter();
+  @Output() public flowFinished = new EventEmitter<void>();
 
   public PREPARATION_STYLE_TYPE = PREPARATION_STYLE_TYPE;
   public brewQuantityTypeEnums = BREW_QUANTITY_TYPES_ENUM;
@@ -351,6 +352,9 @@ export class BrewBrewingComponent implements OnInit, AfterViewInit {
         }
         this.setChoosenPreparation();
         this.setChoosenMill();
+        this.applyDefaultBasketWeight({
+          onlyIfUnset: Boolean(this.brewTemplate),
+        });
       } else {
         this.setChoosenPreparation();
         this.setChoosenMill();
@@ -582,10 +586,64 @@ export class BrewBrewingComponent implements OnInit, AfterViewInit {
     this.preparationMethodFocusedSubscription = eventSubs.subscribe((next) => {
       this.setChoosenPreparation();
       this.resetPreparationTools();
+      this.applyDefaultBasketWeight({ ignoreTools: true });
       this.deattachToPreparationMethodFocused();
       /**If we change the preparation method, we need to inform our graph-element, because we may need to disconnect the pressure device**/
       this.brewBrewingGraphEl?.preparationChanged();
     });
+  }
+
+  public preparationToolsChanged(_selectedTools: Array<string>): void {
+    this.applyDefaultBasketWeight({ selectedTools: _selectedTools });
+  }
+
+  public applyDefaultBasketWeight(
+    _options: {
+      onlyIfUnset?: boolean;
+      ignoreTools?: boolean;
+      selectedTools?: Array<string>;
+    } = {},
+  ): void {
+    if (this.isEdit === true) {
+      return;
+    }
+    const prep = this.getPreparation();
+    if (!prep) {
+      return;
+    }
+    const selectedTools = _options.ignoreTools
+      ? []
+      : (_options.selectedTools ?? this.data.method_of_preparation_tools);
+    const basketWeight = prep.getDefaultBasketWeight(selectedTools);
+    if (basketWeight === null) {
+      return;
+    }
+
+    const grindWeightVisible = this.uiBrewHelper.fieldVisible(
+      this.settings.manage_parameters.grind_weight,
+      prep.manage_parameters.grind_weight,
+      prep.use_custom_parameters,
+    );
+    if (
+      grindWeightVisible &&
+      (!_options.onlyIfUnset || !this.data.grind_weight)
+    ) {
+      this.data.grind_weight = basketWeight;
+    }
+
+    const beanWeightInVisible = this.uiBrewHelper.fieldVisible(
+      this.settings.manage_parameters.bean_weight_in,
+      prep.manage_parameters.bean_weight_in,
+      prep.use_custom_parameters,
+    );
+    if (
+      beanWeightInVisible &&
+      (!_options.onlyIfUnset || !this.data.bean_weight_in)
+    ) {
+      this.data.bean_weight_in = basketWeight;
+    }
+
+    this.checkChanges();
   }
 
   public refractometerConnected() {
@@ -733,15 +791,42 @@ export class BrewBrewingComponent implements OnInit, AfterViewInit {
   }
 
   public setCoffeeBloomingTime($event): void {
+    this.brewBrewingGraphEl?.markManualBloomingTimeSet();
     this.data.coffee_blooming_time = this.getTime();
     if (this.settings.brew_milliseconds) {
       this.data.coffee_blooming_time_milliseconds =
         this.timer.getMilliseconds();
     }
-    this.brewCoffeeBloomingTime.setTime(
+    this.brewCoffeeBloomingTime?.setTime(
       this.data.coffee_blooming_time,
       this.data.coffee_blooming_time_milliseconds,
     );
+  }
+
+  public setAutoCoffeeBloomingTime(
+    _seconds: number,
+    _milliseconds: number = 0,
+  ): void {
+    this.data.coffee_blooming_time = _seconds;
+    this.data.coffee_blooming_time_milliseconds = this.settings
+      .brew_milliseconds
+      ? _milliseconds
+      : 0;
+    if (this.brewCoffeeBloomingTime) {
+      if (this.data.coffee_blooming_time_milliseconds === 0) {
+        this.brewCoffeeBloomingTime.initTimer();
+      }
+      this.brewCoffeeBloomingTime.setTime(
+        this.data.coffee_blooming_time,
+        this.data.coffee_blooming_time_milliseconds,
+      );
+    }
+  }
+
+  public resetAutoCoffeeBloomingTime(): void {
+    this.data.coffee_blooming_time = 0;
+    this.data.coffee_blooming_time_milliseconds = 0;
+    this.brewCoffeeBloomingTime?.initTimer();
   }
 
   public brewTimeTicked(_event): void {
@@ -989,6 +1074,9 @@ export class BrewBrewingComponent implements OnInit, AfterViewInit {
     ) {
       this.hapticService.vibrate();
     }
+    if (!this.baristamode) {
+      this.flowFinished.emit();
+    }
     if (this.settings.brew_save_automatic_active && !this.baristamode) {
       const delayTimer = this.settings.brew_save_automatic_active_delay;
       const response = await this.uiToast.showAutomaticSaveTimer(delayTimer);
@@ -1111,6 +1199,7 @@ export class BrewBrewingComponent implements OnInit, AfterViewInit {
   }
 
   public coffeeBloomingTimeChanged(_event): void {
+    this.brewBrewingGraphEl?.markManualBloomingTimeSet();
     if (this.brewCoffeeBloomingTime) {
       this.data.coffee_blooming_time = this.brewCoffeeBloomingTime.getSeconds();
       if (this.settings.brew_milliseconds) {

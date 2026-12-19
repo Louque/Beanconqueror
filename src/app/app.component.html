@@ -1,4 +1,31 @@
-<ion-app>
+<ion-app class="has-live-temp-banner">
+  <div class="live-temp-banner" aria-live="polite">
+    <div class="ble-status-icons">
+      @if (scaleConfigured || scaleConnected) {
+        <span class="ble-status-item ble-status-item--scale" [class.connected]="scaleConnected" title="Scale">
+          <ion-icon name="beanconqueror-scale-outline"></ion-icon>
+        </span>
+      }
+      @if (pressureConfigured || pressureConnected) {
+        <span class="ble-status-item ble-status-item--pressure" [class.connected]="pressureConnected" title="Pressure">
+          <ion-icon name="beanconqueror-pressure"></ion-icon>
+        </span>
+      }
+      @if (temperatureConfigured || liveTemperatureConnected) {
+        <span class="ble-status-item ble-status-item--temp" [class.connected]="liveTemperatureConnected" title="Temperature">
+          <ion-icon name="thermometer-outline"></ion-icon>
+          @if (liveTemperatureConnected) {
+            <span class="live-temp-banner__value">{{ liveTemperatureDisplay }}</span>
+          }
+        </span>
+      }
+      @if (refractometerConfigured || refractometerConnected) {
+        <span class="ble-status-item ble-status-item--refractometer" [class.connected]="refractometerConnected" title="Refractometer">
+          <ion-icon name="beanconqueror-refractometer-outline"></ion-icon>
+        </span>
+      }
+    </div>
+  </div>
   <ion-split-pane contentId="menu-content" when="false">
     <ion-menu contentId="menu-content" type="overlay">
       <ion-header class="ion-margin-top">

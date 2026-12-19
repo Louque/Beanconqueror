@@ -1,7 +1,10 @@
 import {
   AfterViewInit,
+  ChangeDetectorRef,
   Component,
   inject,
+  NgZone,
+  OnDestroy,
   ViewChild,
   ViewEncapsulation,
 } from '@angular/core';
@@ -36,6 +39,7 @@ import {
   logoDiscord,
   logoFacebook,
   logoInstagram,
+  thermometerOutline,
 } from 'ionicons/icons';
 
 import { App } from '@capacitor/app';
@@ -47,6 +51,7 @@ import { Animation, StatusBar, Style } from '@capacitor/status-bar';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { Chart, registerables } from 'chart.js';
 import moment from 'moment';
+import { Subscription } from 'rxjs';
 import { filter } from 'rxjs/operators';
 import { register } from 'swiper/element/bundle';
 
@@ -79,7 +84,10 @@ import { PleaseActivateAnalyticsPopoverComponent } from '../popover/please-activ
 import { WelcomePopoverComponent } from '../popover/welcome-popover/welcome-popover.component';
 import { AndroidPlatformService } from '../services/androidPlatform/android-platform.service';
 import { CleanupService } from '../services/cleanupService/cleanup.service';
-import { CoffeeBluetoothDevicesService } from '../services/coffeeBluetoothDevices/coffee-bluetooth-devices.service';
+import {
+  CoffeeBluetoothDevicesService,
+  CoffeeBluetoothServiceEvent,
+} from '../services/coffeeBluetoothDevices/coffee-bluetooth-devices.service';
 import { IntentHandlerService } from '../services/intentHandler/intent-handler.service';
 import { IosPlatformService } from '../services/iosPlatform/ios-platform.service';
 import { ThemeService } from '../services/theme/theme.service';
@@ -135,7 +143,9 @@ register();
     IonRouterOutlet,
   ],
 })
-export class AppComponent implements AfterViewInit {
+export class AppComponent implements AfterViewInit, OnDestroy {
+  private readonly changeDetectorRef = inject(ChangeDetectorRef);
+  private readonly ngZone = inject(NgZone);
   private readonly router = inject(Router);
   platform = inject(Platform);
   private readonly uiLog = inject(UILog);
@@ -308,6 +318,33 @@ export class AppComponent implements AfterViewInit {
   public uiWaterSectionVisible: boolean = false;
   public uiRoastingSectionVisible: boolean = false;
 
+  public liveTemperatureConnected: boolean = false;
+  public liveTemperatureDisplay: string = '-- °C';
+  public liveTemperatureDeviceName: string = '';
+  public scaleConnected: boolean = false;
+  public pressureConnected: boolean = false;
+  public refractometerConnected: boolean = false;
+  public scaleConfigured: boolean = false;
+  public pressureConfigured: boolean = false;
+  public temperatureConfigured: boolean = false;
+  public refractometerConfigured: boolean = false;
+  private bleEventSubscription: Subscription = undefined;
+  private liveTemperatureSubscription: Subscription = undefined;
+  private settingsEventSubscription: Subscription = undefined;
+
+  public get showDeviceStatusBanner(): boolean {
+    return (
+      this.scaleConnected ||
+      this.pressureConnected ||
+      this.liveTemperatureConnected ||
+      this.refractometerConnected ||
+      this.scaleConfigured ||
+      this.pressureConfigured ||
+      this.temperatureConfigured ||
+      this.refractometerConfigured
+    );
+  }
+
   constructor() {
     // Dont remove androidPlatformService && iosPlatformservice, we need to initialize it via constructor
     try {
@@ -333,6 +370,7 @@ export class AppComponent implements AfterViewInit {
       logoFacebook,
       codeSlashOutline,
       logoDiscord,
+      thermometerOutline,
     });
 
     // We do want to add all the paths to the custom icons though
@@ -353,6 +391,88 @@ export class AppComponent implements AfterViewInit {
 
   public ngOnInit() {
     this.themeService.initializeBeforeAppReady();
+    this.syncBleDeviceStatus();
+    this.bleEventSubscription = this.bleManager
+      .attachOnEvent()
+      .subscribe((_type) => {
+        this.ngZone.run(() => {
+          this.syncBleDeviceStatus(
+            _type === CoffeeBluetoothServiceEvent.CONNECTED_TEMPERATURE ||
+              _type === CoffeeBluetoothServiceEvent.DISCONNECTED_TEMPERATURE,
+          );
+        });
+      });
+    this.settingsEventSubscription = this.uiSettingsStorage
+      .attachOnEvent()
+      .subscribe(() => {
+        this.ngZone.run(() => {
+          this.syncBleDeviceStatus(false);
+        });
+      });
+  }
+
+  public ngOnDestroy(): void {
+    this.bleEventSubscription?.unsubscribe();
+    this.liveTemperatureSubscription?.unsubscribe();
+    this.settingsEventSubscription?.unsubscribe();
+  }
+
+  private syncBleDeviceStatus(resyncTempStream: boolean = true): void {
+    try {
+      const settings = this.uiSettingsStorage.getSettings();
+      this.scaleConfigured = Boolean(settings?.scale_id);
+      this.pressureConfigured = Boolean(settings?.pressure_id);
+      this.temperatureConfigured = Boolean(settings?.temperature_id);
+      this.refractometerConfigured = Boolean(settings?.refractometer_id);
+    } catch (ex) {}
+
+    this.scaleConnected = this.bleManager.getScale() != null;
+    this.pressureConnected = this.bleManager.getPressureDevice() != null;
+    this.refractometerConnected =
+      this.bleManager.getRefractometerDevice() != null;
+
+    if (resyncTempStream) {
+      this.syncLiveTemperatureDevice();
+    } else {
+      this.changeDetectorRef.detectChanges();
+    }
+  }
+
+  private syncLiveTemperatureDevice(): void {
+    this.liveTemperatureSubscription?.unsubscribe();
+    this.liveTemperatureSubscription = undefined;
+
+    const device = this.bleManager.getTemperatureDevice();
+    if (!device) {
+      this.liveTemperatureConnected = false;
+      this.liveTemperatureDisplay = '-- °C';
+      this.liveTemperatureDeviceName = '';
+      this.changeDetectorRef.detectChanges();
+      return;
+    }
+
+    this.liveTemperatureConnected = true;
+    this.liveTemperatureDeviceName = device.device_name || '';
+    const initialTemp = device.getTemperature();
+    this.liveTemperatureDisplay =
+      Number.isFinite(initialTemp) && initialTemp > 0
+        ? `${initialTemp.toFixed(1)} °C`
+        : '-- °C';
+    this.changeDetectorRef.detectChanges();
+
+    this.liveTemperatureSubscription = device.temperatureChange.subscribe(
+      (event) => {
+        const nextDisplay = Number.isFinite(event?.actual)
+          ? `${event.actual.toFixed(1)} °C`
+          : '-- °C';
+        if (nextDisplay !== this.liveTemperatureDisplay) {
+          this.ngZone.run(() => {
+            this.liveTemperatureDisplay = nextDisplay;
+            this.changeDetectorRef.detectChanges();
+          });
+        }
+      },
+    );
   }
 
   public ngAfterViewInit(): void {
@@ -486,6 +606,7 @@ export class AppComponent implements AfterViewInit {
         await this.uiBeanStorage.initializeStorage();
         await this.uiPreparationStorage.initializeStorage();
         await this.uiSettingsStorage.initializeStorage();
+        this.syncBleDeviceStatus(false);
         await this.uiBrewStorage.initializeStorage();
         await this.uiMillStorage.initializeStorage();
         await this.uiVersionStorage.initializeStorage();
@@ -513,6 +634,12 @@ export class AppComponent implements AfterViewInit {
         const graphStorageCallback = this.uiGraphStorage.storageReady();
         const baristamodeBrewStorageCallback =
           this.uiBaristamodeBrewStorage.storageReady();
+
+        uiSettingsStorageReadyCallback.then(() => {
+          this.ngZone.run(() => {
+            this.syncBleDeviceStatus(false);
+          });
+        });
 
         Promise.all([
           beanStorageReadyCallback,

@@ -158,6 +158,9 @@ export class BrewAddComponent implements OnInit, OnDestroy {
   public bluetoothSubscription: Subscription = undefined;
   public automaticSaveSubscription: Subscription = undefined;
   public closeBrewScreenSubscription: Subscription = undefined;
+  private autoSavedBrewUuid: string = undefined;
+  private autoSaveInFlight: Promise<void> = undefined;
+  private isFinishing: boolean = false;
 
   public readonly PreparationDeviceType = PreparationDeviceType;
 
@@ -406,11 +409,70 @@ export class BrewAddComponent implements OnInit, OnDestroy {
     }
   }
 
+  public async autoSaveDraft(): Promise<void> {
+    if (this.isFinishing) {
+      return;
+    }
+    if (this.data.brew_time <= 0 && !this.hasAnyFlowProfileRequisites()) {
+      return;
+    }
+
+    const previous = this.autoSaveInFlight ?? Promise.resolve();
+    const current = previous
+      .catch(() => {})
+      .then(async () => {
+        if (this.isFinishing) {
+          return;
+        }
+        try {
+          const draftBrew = new Brew();
+          draftBrew.initializeByObject(this.uiHelper.cloneData(this.data));
+          this.uiBrewHelper.cleanInvisibleBrewData(draftBrew);
+
+          let savedBrew: Brew;
+          if (this.autoSavedBrewUuid) {
+            draftBrew.config.uuid = this.autoSavedBrewUuid;
+            const existing = this.uiBrewStorage.getEntryByUUID(
+              this.autoSavedBrewUuid,
+            );
+            if (existing) {
+              draftBrew.config.unix_timestamp = existing.config.unix_timestamp;
+              draftBrew.flow_profile = existing.flow_profile;
+              draftBrew.reference_flow_profile =
+                existing.reference_flow_profile;
+            }
+            await this.uiBrewStorage.update(draftBrew);
+            savedBrew = draftBrew;
+          } else {
+            const addedRaw = await this.uiBrewStorage.add(draftBrew);
+            savedBrew = new Brew();
+            savedBrew.initializeByObject(addedRaw);
+            this.autoSavedBrewUuid = savedBrew.config.uuid;
+          }
+
+          await this.manageFlowProfile(savedBrew);
+          await this.manageCustomBrewTime(savedBrew);
+          if (!this.hide_toast_message) {
+            this.uiToast.showInfoToast('TOAST_BREW_ADDED_SUCCESSFULLY');
+          }
+        } catch (ex) {
+          this.uiLog.error('Auto-save brew draft failed', ex);
+        }
+      });
+
+    this.autoSaveInFlight = current;
+    await current;
+  }
+
   public async finish(_automaticSave: boolean = false) {
+    this.isFinishing = true;
     this.deattachBrewAutoSave();
     await this.uiAlert.showLoadingMessage(undefined, undefined, true);
     await sleep(50);
     try {
+      if (this.autoSaveInFlight) {
+        await this.autoSaveInFlight.catch(() => {});
+      }
       this.uiLog.log('Brew add - Step 1');
       await this.manageBrewBrewingTimer();
 
@@ -419,7 +481,31 @@ export class BrewAddComponent implements OnInit, OnDestroy {
       this.uiBrewHelper.logUsedBrewParameters(this.data);
 
       this.uiLog.log('Brew add - Step 3');
-      const addedBrewObj: Brew = await this.uiBrewStorage.add(this.data);
+      let addedBrewObj: Brew;
+      if (this.autoSavedBrewUuid) {
+        this.data.config.uuid = this.autoSavedBrewUuid;
+        const existing = this.uiBrewStorage.getEntryByUUID(
+          this.autoSavedBrewUuid,
+        );
+        if (existing) {
+          this.data.config.unix_timestamp = existing.config.unix_timestamp;
+          if (!this.data.flow_profile) {
+            this.data.flow_profile = existing.flow_profile;
+          }
+          if (
+            this.data.reference_flow_profile?.type ===
+              REFERENCE_GRAPH_TYPE.NONE &&
+            existing.reference_flow_profile
+          ) {
+            this.data.reference_flow_profile = existing.reference_flow_profile;
+          }
+        }
+        await this.uiBrewStorage.update(this.data);
+        addedBrewObj = new Brew();
+        addedBrewObj.initializeByObject(this.data);
+      } else {
+        addedBrewObj = await this.uiBrewStorage.add(this.data);
+      }
 
       this.uiLog.log('Brew add - Step 4');
       await this.manageFlowProfile(addedBrewObj);

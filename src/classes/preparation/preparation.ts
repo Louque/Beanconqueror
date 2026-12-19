@@ -328,6 +328,57 @@ export class Preparation implements IPreparation {
     return false;
   }
 
+  public static parseBasketWeightFromName(_text: string): number | null {
+    if (!_text) {
+      return null;
+    }
+    const match = _text.match(
+      /(?:^|[^a-zA-Z0-9.])(\d+(?:\.\d+)?)\s*(?:grams?|gr|g)(?![a-zA-Z])/i,
+    );
+    if (!match) {
+      return null;
+    }
+    const weight = parseFloat(match[1]);
+    if (!Number.isFinite(weight) || weight <= 0 || weight > 50) {
+      return null;
+    }
+    return weight;
+  }
+
+  public getDefaultBasketWeight(
+    _selectedToolUuids?: Array<string>,
+  ): number | null {
+    if (this.style_type !== PREPARATION_STYLE_TYPE.ESPRESSO) {
+      return null;
+    }
+    if (_selectedToolUuids && _selectedToolUuids.length > 0 && this.tools) {
+      for (const toolUuid of _selectedToolUuids) {
+        const tool = this.tools.find((t) => t.config.uuid === toolUuid);
+        if (tool) {
+          const toolWeight = Preparation.parseBasketWeightFromName(tool.name);
+          if (toolWeight !== null) {
+            return toolWeight;
+          }
+        }
+      }
+    }
+    const prepNameWeight = Preparation.parseBasketWeightFromName(this.name);
+    if (prepNameWeight !== null) {
+      return prepNameWeight;
+    }
+    if (this.tools && this.tools.length > 0) {
+      for (const tool of this.tools) {
+        if (tool.archived === false) {
+          const toolWeight = Preparation.parseBasketWeightFromName(tool.name);
+          if (toolWeight !== null) {
+            return toolWeight;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   public hasPhotos(): boolean {
     return this.attachments && this.attachments.length > 0;
   }

@@ -892,6 +892,83 @@ ion-menu:host .menu-inner {
     /**margin-bottom: env(safe-area-inset-bottom);**/
   }
 
+  .live-temp-banner {
+    position: relative;
+    z-index: 10;
+    flex: 0 0 28px;
+    height: 28px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: var(--ion-toolbar-background, var(--ion-background-color, #ffffff));
+    border-bottom: 1px solid var(--ion-border-color, rgba(128, 128, 128, 0.25));
+    color: var(--ion-text-color, #222);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .ble-status-icons {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+  }
+
+  .ble-status-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    opacity: 0.35;
+    color: #8a8a8a;
+    background: transparent;
+    transition: opacity 0.2s ease, color 0.2s ease, background-color 0.2s ease;
+
+    ion-icon {
+      font-size: 16px;
+    }
+
+    &.connected {
+      opacity: 1;
+    }
+
+    &.ble-status-item--scale.connected {
+      color: #00c853;
+      background: rgba(0, 200, 83, 0.16);
+    }
+
+    &.ble-status-item--pressure.connected {
+      color: #2979ff;
+      background: rgba(41, 121, 255, 0.16);
+    }
+
+    &.ble-status-item--temp.connected {
+      color: #ff3d00;
+      background: rgba(255, 61, 0, 0.16);
+    }
+
+    &.ble-status-item--refractometer.connected {
+      color: #aa00ff;
+      background: rgba(170, 0, 255, 0.16);
+    }
+  }
+
+  .live-temp-banner__value {
+    color: #ff3d00;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+
+  ion-app.has-live-temp-banner {
+    ion-split-pane {
+      top: 28px;
+    }
+  }
+
   ion-toggle {
     --track-background: var(--ion-color-inactive);
     --track-background-checked: var(--ion-color-accent);

@@ -330,7 +330,9 @@ export class GraphHelperService {
             moment(data.timestamp, 'HH:mm:ss.SSS').toDate().getTime() - delay,
           ),
         );
-        _traces.flowPerSecondTrace.y.push(data.value);
+        const flowVal =
+          Number.isFinite(data.value) && data.value > 0 ? data.value : 0;
+        _traces.flowPerSecondTrace.y.push(flowVal);
       }
       if (_rawData.realtimeFlow) {
         for (const data of _rawData.realtimeFlow) {
@@ -339,7 +341,11 @@ export class GraphHelperService {
               moment(data.timestamp, 'HH:mm:ss.SSS').toDate().getTime() - delay,
             ),
           );
-          _traces.realtimeFlowTrace.y.push(data.flow_value);
+          const rtFlowVal =
+            Number.isFinite(data.flow_value) && data.flow_value > 0
+              ? data.flow_value
+              : 0;
+          _traces.realtimeFlowTrace.y.push(rtFlowVal);
         }
       }
     }
@@ -360,7 +366,11 @@ export class GraphHelperService {
               moment(data.timestamp, 'HH:mm:ss.SSS').toDate().getTime() - delay,
             ),
           );
-          _traces.realtimeFlowTraceSecond.y.push(data.flow_value);
+          const rtFlowSecondVal =
+            Number.isFinite(data.flow_value) && data.flow_value > 0
+              ? data.flow_value
+              : 0;
+          _traces.realtimeFlowTraceSecond.y.push(rtFlowSecondVal);
         }
       }
     }
@@ -590,6 +600,20 @@ export class GraphHelperService {
     return [0, fittedRange[1]];
   }
 
+  public fittedTemperatureRange(
+    values: number[] | undefined,
+    fallback: [number, number] = [90, 110],
+  ): [number, number] {
+    const finite = (values ?? []).filter((value) => Number.isFinite(value));
+    if (finite.length === 0) {
+      return [fallback[0], fallback[1]];
+    }
+    const lowest = Math.min(...finite);
+    const highest = Math.max(...finite);
+    const buffer = Math.max(1, (highest - lowest) * 0.15);
+    return [Math.floor(lowest - buffer), Math.ceil(highest + buffer)];
+  }
+
   private combinedTraceValues(...traces: any[]): number[] {
     return traces.flatMap((trace) => (Array.isArray(trace?.y) ? trace.y : []));
   }
@@ -632,6 +656,10 @@ export class GraphHelperService {
     const waterDispensedValues = this.combinedTraceValues(
       _traces.waterDispensedTrace,
       _traceReferences?.waterDispensedTrace,
+    );
+    const temperatureValues = this.combinedTraceValues(
+      _traces.temperatureTrace,
+      _traceReferences?.temperatureTrace,
     );
 
     let layout: any;
@@ -808,12 +836,12 @@ export class GraphHelperService {
           tickfont: { color: getAxisColor('temperature') },
           anchor: 'free',
           overlaying: 'y',
-          side: 'right',
+          side: 'left',
           showgrid: false,
-          position: 0.8,
+          position: 0.15,
           fixedrange: true,
-          visible: false,
-          range: [0, 100],
+          visible: _traces.temperatureTrace?.visible !== false,
+          range: this.fittedTemperatureRange(temperatureValues),
         };
         layout['yaxis6'] = {
           title: '',
@@ -864,6 +892,7 @@ export class GraphHelperService {
           side: 'right',
           position: 0.95,
           showgrid: false,
+          rangemode: 'nonnegative',
           visible: true,
         },
       };
@@ -905,11 +934,11 @@ export class GraphHelperService {
         tickfont: { color: getAxisColor('temperature') },
         anchor: 'free',
         overlaying: 'y',
-        side: 'right',
+        side: 'left',
         showgrid: false,
-        position: 0.8,
+        position: 0.15,
         fixedrange: true,
-        range: [0, 100],
+        range: this.fittedTemperatureRange(temperatureValues),
         visible: true,
       };
 

@@ -243,9 +243,20 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
   public traces: any = {};
   public traceReferences: any = {};
 
+  private static readonly PUMP_SPIKE_MIN_PEAK_BAR = 6.0;
+  private static readonly PUMP_SPIKE_MIN_RISE_BAR = 1.2;
+  private static readonly PUMP_ON_LINE_PRESSURE_CEILING_BAR = 5.0;
+  private static readonly PUMP_SPIKE_PEAK_MARGIN_BAR = 0.5;
+
   private graphTimerTest: any = undefined;
   private pressureThresholdWasHit = false;
   private temperatureThresholdWasHit = false;
+  private preInfusionPressureSamples: Array<{
+    elapsedMs: number;
+    pressure: number;
+  }> = [];
+  private manualBloomingTimeSet = false;
+  private preInfusionAutoSet = false;
   private xeniaOverviewInterval: any = undefined;
   private meticulousInterval: any = undefined;
   private sanremoYOUFetchingInterval: any = undefined;
@@ -709,6 +720,10 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
         this.traceReferences.temperatureTrace.visible =
           !this.traceReferences.temperatureTrace.visible;
       }
+      if (this.lastChartLayout?.yaxis5) {
+        this.lastChartLayout.yaxis5.visible =
+          !!this.traces.temperatureTrace.visible;
+      }
     } else if (_type === 'weightSecond') {
       this.traces.weightTraceSecond.visible =
         !this.traces.weightTraceSecond.visible;
@@ -754,7 +769,8 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
     if (
       this.brewComponent?.timer?.isTimerRunning() === false ||
       this.data.brew_time === 0 ||
-      this.isDetail === true
+      this.isDetail === true ||
+      (_type === 'temperature' && this.lastChartLayout?.yaxis5)
     ) {
       if (this.canWePlot()) {
         // Re render, else the lines would not be hidden/shown when having references graphs
@@ -1509,6 +1525,29 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
               }
             }
 
+            if (
+              this.traces.temperatureTrace?.y?.length > 0 &&
+              this.lastChartLayout?.yaxis5?.range
+            ) {
+              const refTemps = Array.isArray(
+                this.traceReferences?.temperatureTrace?.y,
+              )
+                ? this.traceReferences.temperatureTrace.y
+                : [];
+              const fittedRange = this.graphHelper.fittedTemperatureRange(
+                refTemps.length > 0
+                  ? [...this.traces.temperatureTrace.y, ...refTemps]
+                  : this.traces.temperatureTrace.y,
+              );
+              if (
+                fittedRange[0] !== this.lastChartLayout.yaxis5.range[0] ||
+                fittedRange[1] !== this.lastChartLayout.yaxis5.range[1]
+              ) {
+                this.lastChartLayout.yaxis5.range = fittedRange;
+                newLayoutIsNeeded = true;
+              }
+            }
+
             if (this.traces.waterDispensedTrace?.y?.length > 0) {
               const lastData: number =
                 this.traces.waterDispensedTrace.y[
@@ -1606,6 +1645,12 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
 
   public async timerReset(_event) {
     this.machineStopScriptWasTriggered = false;
+    this.preInfusionPressureSamples = [];
+    this.manualBloomingTimeSet = false;
+    if (this.preInfusionAutoSet) {
+      this.preInfusionAutoSet = false;
+      this.brewComponent?.resetAutoCoffeeBloomingTime();
+    }
     const scale: BluetoothScale = this.bleManager.getScale();
     const pressureDevice: PressureDevice = this.bleManager.getPressureDevice();
     const temperatureDevice: TemperatureDevice =
@@ -1744,6 +1789,7 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
       if (pressureDevice) {
         this.deattachToPressureChange();
       }
+      this.updatePreInfusionTimeFromPressure();
       if (temperatureDevice) {
         this.deattachToTemperatureChange();
         const temps = this.flow_profile_raw?.temperatureFlow
@@ -2361,6 +2407,9 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
       return;
     }
     this.machineStopScriptWasTriggered = false;
+    this.preInfusionPressureSamples = [];
+    this.manualBloomingTimeSet = false;
+    this.preInfusionAutoSet = false;
 
     // Reset webhook flag here (not in attachToScaleWeightChange) so a
     // scale reconnect mid-shot cannot re-arm the webhook.
@@ -3773,6 +3822,124 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
     } catch (ex) {}
   }
 
+  private getCurrentBrewElapsedMs(): number {
+    const seconds = this.brewComponent?.getTime() ?? 0;
+    const milliseconds = this.brewComponent?.timer?.getMilliseconds() ?? 0;
+    return seconds * 1000 + milliseconds;
+  }
+
+  public markManualBloomingTimeSet(): void {
+    this.manualBloomingTimeSet = true;
+    this.preInfusionAutoSet = false;
+  }
+
+  public static detectPumpOnPreInfusionTimeMs(
+    samples: Array<{ elapsedMs: number; pressure: number }>,
+  ): number | undefined {
+    if (!samples || samples.length < 2) {
+      return undefined;
+    }
+
+    let maxPressure = -Infinity;
+    for (const s of samples) {
+      if (s.pressure > maxPressure) {
+        maxPressure = s.pressure;
+      }
+    }
+
+    if (maxPressure < BrewBrewingGraphComponent.PUMP_SPIKE_MIN_PEAK_BAR) {
+      return undefined;
+    }
+
+    const peakThreshold =
+      maxPressure - BrewBrewingGraphComponent.PUMP_SPIKE_PEAK_MARGIN_BAR;
+    const peakIdx = samples.findIndex((s) => s.pressure >= peakThreshold);
+    if (peakIdx <= 0) {
+      return undefined;
+    }
+
+    // Walk backward from the first peak sample along the pump's steep climb.
+    // Ignore points still above PUMP_ON_LINE_PRESSURE_CEILING_BAR (5 bar) or
+    // within PUMP_SPIKE_MIN_RISE_BAR of maxPressure, then stop at the knee
+    // where the preceding ~0.4s window flattens (< 0.8 bar/s).
+    const SLOPE_WINDOW_MS = 400;
+    const FLAT_SLOPE_BAR_PER_SEC = 0.8;
+
+    for (let i = peakIdx - 1; i >= 0; i--) {
+      if (
+        samples[i].pressure >
+          BrewBrewingGraphComponent.PUMP_ON_LINE_PRESSURE_CEILING_BAR ||
+        maxPressure - samples[i].pressure <
+          BrewBrewingGraphComponent.PUMP_SPIKE_MIN_RISE_BAR
+      ) {
+        continue;
+      }
+
+      let j = i - 1;
+      while (
+        j > 0 &&
+        samples[i].elapsedMs - samples[j].elapsedMs < SLOPE_WINDOW_MS
+      ) {
+        j--;
+      }
+
+      if (j < 0) {
+        return Math.max(0, samples[i].elapsedMs);
+      }
+
+      const dtSec = (samples[i].elapsedMs - samples[j].elapsedMs) / 1000;
+      const dp = samples[i].pressure - samples[j].pressure;
+      if (dtSec > 0 && dp / dtSec < FLAT_SLOPE_BAR_PER_SEC) {
+        return Math.max(0, samples[i].elapsedMs);
+      }
+    }
+
+    return Math.max(0, samples[0].elapsedMs);
+  }
+
+  public updatePreInfusionTimeFromPressure(): void {
+    if (this.manualBloomingTimeSet === true) {
+      return;
+    }
+    const prep = this.data.getPreparation();
+    if (prep.style_type !== PREPARATION_STYLE_TYPE.ESPRESSO) {
+      return;
+    }
+    if (
+      !this.uiBrewHelper.fieldVisible(
+        this.settings.manage_parameters.coffee_blooming_time,
+        prep.manage_parameters.coffee_blooming_time,
+        prep.use_custom_parameters,
+      )
+    ) {
+      return;
+    }
+
+    const durationMs = BrewBrewingGraphComponent.detectPumpOnPreInfusionTimeMs(
+      this.preInfusionPressureSamples,
+    );
+    if (durationMs === undefined) {
+      return;
+    }
+
+    const seconds = Math.floor(durationMs / 1000);
+    const milliseconds = this.settings.brew_milliseconds
+      ? durationMs % 1000
+      : 0;
+
+    if (
+      this.preInfusionAutoSet &&
+      this.data.coffee_blooming_time === seconds &&
+      this.data.coffee_blooming_time_milliseconds === milliseconds
+    ) {
+      return;
+    }
+
+    this.preInfusionAutoSet = true;
+    this.brewComponent.setAutoCoffeeBloomingTime(seconds, milliseconds);
+    this.checkChanges();
+  }
+
   private __setPressureFlow(_pressure: any) {
     // Nothing for storing etc. is done here actually
     const actual: number = this.uiHelper.toFixedIfNecessary(
@@ -3780,6 +3947,16 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
       2,
     );
     const old: number = this.uiHelper.toFixedIfNecessary(_pressure.old, 2);
+
+    if (
+      this.data.getPreparation().style_type === PREPARATION_STYLE_TYPE.ESPRESSO
+    ) {
+      this.preInfusionPressureSamples.push({
+        elapsedMs: this.getCurrentBrewElapsedMs(),
+        pressure: actual,
+      });
+      this.updatePreInfusionTimeFromPressure();
+    }
 
     // If no smartscale is connected, the set pressure flow needs to be the master to set flowtime and flowtime seconds, else we just retrieve from the scale.
     const isSmartScaleConnected = this.smartScaleConnected();
@@ -4277,7 +4454,7 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
             .smoothedWeight) *
         (1000 / timeStampDelta);
     } catch (ex) {}
-    if (Number.isNaN(calcFlowValue)) {
+    if (!Number.isFinite(calcFlowValue) || calcFlowValue < 0) {
       calcFlowValue = 0;
     }
     realtimeWaterFlow.flow_value = calcFlowValue;
@@ -4460,7 +4637,7 @@ export class BrewBrewingGraphComponent implements OnInit, OnDestroy {
           ].smoothedWeight) *
         (1000 / timeStampDelta);
     } catch (ex) {}
-    if (Number.isNaN(calcFlowValue)) {
+    if (!Number.isFinite(calcFlowValue) || calcFlowValue < 0) {
       calcFlowValue = 0;
     }
     realtimeWaterFlow.flow_value = calcFlowValue;

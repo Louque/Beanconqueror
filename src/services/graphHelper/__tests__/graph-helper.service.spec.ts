@@ -485,6 +485,73 @@ describe('GraphHelperService axis fitting', () => {
 
     expect(layout['yaxis6'].range[1]).toBeGreaterThanOrEqual(260);
   });
+
+  it('auto-scales the temperature axis around the data with top and bottom buffer', () => {
+    const traces = filledTraces(service);
+    traces.temperatureTrace.y = [93, 98, 105];
+
+    const liveLayout = layoutFor(service, traces, false);
+    const detailLayout = layoutFor(service, traces, true);
+
+    expect(liveLayout['yaxis5'].range).toEqual([91, 107]);
+    expect(liveLayout['yaxis5'].visible).toBeTrue();
+    expect(liveLayout['yaxis5'].side).toBe('left');
+    expect(detailLayout['yaxis5'].range).toEqual([91, 107]);
+    expect(detailLayout['yaxis5'].side).toBe('left');
+  });
+
+  it('hides the live temperature axis when the temperature trace is hidden', () => {
+    const traces = filledTraces(service);
+    traces.temperatureTrace.visible = false;
+
+    const liveLayout = layoutFor(service, traces, false);
+
+    expect(liveLayout['yaxis5'].visible).toBeFalse();
+  });
+
+  it('clamps negative and null flow values to 0 when loading traces', () => {
+    const traces = filledTraces(service);
+    const raw: any = {
+      weight: [
+        { timestamp: '15:43:52.500', actual_weight: 0 },
+        { timestamp: '15:43:52.688', actual_weight: 0 },
+        { timestamp: '15:43:53.500', actual_weight: 2 },
+      ],
+      waterFlow: [
+        { timestamp: '15:43:52.500', value: -5 },
+        { timestamp: '15:43:53.500', value: 2.1 },
+      ],
+      realtimeFlow: [
+        { timestamp: '15:43:52.500', flow_value: null },
+        { timestamp: '15:43:52.688', flow_value: -92.4 },
+        { timestamp: '15:43:53.500', flow_value: 2.4 },
+      ],
+    };
+
+    service.fillDataIntoTraces(raw, traces);
+
+    expect(traces.flowPerSecondTrace.y).toEqual([0, 2.1]);
+    expect(traces.realtimeFlowTrace.y).toEqual([0, 0, 2.4]);
+  });
+
+  it('buffers flat and wide temperature traces cleanly and falls back when empty', () => {
+    const emptyTraces = filledTraces(service);
+    expect(layoutFor(service, emptyTraces, false)['yaxis5'].range).toEqual([
+      90, 110,
+    ]);
+
+    const flatTraces = filledTraces(service);
+    flatTraces.temperatureTrace.y = [101.2, 101.2];
+    expect(layoutFor(service, flatTraces, true)['yaxis5'].range).toEqual([
+      100, 103,
+    ]);
+
+    const wideTraces = filledTraces(service);
+    wideTraces.temperatureTrace.y = [86.4, 95, 113.2];
+    expect(layoutFor(service, wideTraces, true)['yaxis5'].range).toEqual([
+      82, 118,
+    ]);
+  });
 });
 
 function filledTraces(service: GraphHelperService) {
